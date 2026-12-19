@@ -58,8 +58,10 @@ export async function registerFingerprint(): Promise<void> {
       },
       pubKeyCredParams: opts.pubKeyCredParams as PublicKeyCredentialParameters[],
       authenticatorSelection: {
-        ...(opts.authenticatorSelection as AuthenticatorSelectionCriteria),
-        residentKey: "preferred",
+        authenticatorAttachment: "platform",
+        residentKey: "required",
+        requireResidentKey: true,
+        userVerification: "required",
       },
       timeout: opts.timeout,
     },
