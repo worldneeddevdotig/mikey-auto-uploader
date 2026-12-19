@@ -1,0 +1,128 @@
+@import "tailwindcss";
+
+/* Pure Black & White Editorial Theme */
+:root {
+  --mm-bg: #000000;
+  --mm-surface: #0a0a0a;
+  --mm-sidebar: #050505;
+  --mm-inset: #111111;
+  --mm-border: #262626;
+  --mm-text: #ffffff;
+  --mm-muted: #a3a3a3;
+  --mm-primary: #ffffff;
+  --mm-primary-hover: #e5e5e5;
+  --mm-primary-fg: #000000;
+  --mm-danger: #ef4444;
+  --mm-success: #22c55e;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  background-color: var(--mm-bg);
+  color: var(--mm-text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  min-height: 100vh;
+}
+
+.mm-card {
+  background-color: var(--mm-surface);
+  border: 1px solid var(--mm-border);
+  border-radius: 6px;
+}
+
+.mm-inset {
+  background-color: var(--mm-inset);
+  border: 1px solid var(--mm-border);
+  border-radius: 6px;
+}
+
+.mm-sidebar {
+  background-color: var(--mm-sidebar);
+  border-color: var(--mm-border);
+}
+
+.mm-input {
+  background-color: var(--mm-inset);
+  border: 1px solid var(--mm-border);
+  color: var(--mm-text);
+  border-radius: 6px;
+}
+
+.mm-input:focus {
+  outline: none;
+  border-color: var(--mm-primary);
+}
+
+.mm-btn-primary {
+  background-color: var(--mm-primary);
+  color: var(--mm-primary-fg);
+  border-radius: 6px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 150ms ease, opacity 150ms ease;
+}
+
+.mm-btn-primary:hover:not(:disabled) {
+  background-color: var(--mm-primary-hover);
+}
+
+.mm-btn-primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.mm-btn-secondary {
+  background-color: var(--mm-inset);
+  border: 1px solid var(--mm-border);
+  color: var(--mm-text);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.mm-btn-secondary:hover:not(:disabled) {
+  border-color: #525252;
+  background-color: #171717;
+}
+
+/* Monochrome overrides for dashboard cards & buttons */
+.ambient-canvas {
+  background-color: #000000;
+}
+
+.glass-card {
+  background-color: #0a0a0a;
+  border: 1px solid #262626;
+  border-radius: 6px;
+}
+
+.btn-primary {
+  background-color: #ffffff;
+  color: #000000;
+  font-weight: 600;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 150ms ease, opacity 150ms ease;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background-color: #e5e5e5;
+}
+
+.btn-primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

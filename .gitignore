@@ -1,0 +1,16 @@
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# Dependencies & Build
+node_modules/
+.next/
+backend/.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Local DB & Media
+*.db
+backend/media_storage/
