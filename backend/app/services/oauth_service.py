@@ -1,30 +1,54 @@
 """Official OAuth2 authorization URL builders and token exchange handlers."""
 
 from datetime import datetime, timedelta, timezone
-from typing import Dict, Tuple
+from typing import Dict, Optional, Tuple
 from urllib.parse import urlencode
 import httpx
+from sqlalchemy.orm import Session
 from app.config import get_settings
-from app.models import SocialAccount
-from app.security import encrypt_token
+from app.models import OAuthAppConfig, SocialAccount
+from app.security import decrypt_token, encrypt_token
 
 
-def build_oauth_url(platform: str, account_id: str) -> Tuple[bool, str, str]:
+def get_oauth_creds(db: Optional[Session], platform: str) -> Tuple[str, str, str]:
+    """Return (client_id, client_secret, api_key) from DB OAuthAppConfig or env fallback."""
+    settings = get_settings()
+    key_platform = "meta" if platform in ("instagram", "facebook", "meta") else platform
+
+    if db is not None:
+        cfg = db.get(OAuthAppConfig, key_platform)
+        if cfg and cfg.client_id:
+            secret = decrypt_token(cfg.client_secret_encrypted) or ""
+            api_key = decrypt_token(cfg.api_key_encrypted) or ""
+            if secret:
+                return cfg.client_id, secret, api_key
+
+    if key_platform == "youtube":
+        return settings.google_client_id, settings.google_client_secret, settings.youtube_api_key
+    if key_platform == "tiktok":
+        return settings.tiktok_client_key, settings.tiktok_client_secret, ""
+    if key_platform == "meta":
+        return settings.meta_app_id, settings.meta_app_secret, ""
+    return "", "", ""
+
+
+def build_oauth_url(platform: str, account_id: str, db: Optional[Session] = None) -> Tuple[bool, str, str]:
     """Return (configured, auth_url, setup_message) for the requested platform."""
     settings = get_settings()
     redirect_uri = f"{settings.backend_public_url.rstrip('/')}/api/accounts/oauth/{platform}/callback"
     state = account_id
+    client_id, client_secret, _ = get_oauth_creds(db, platform)
 
     if platform == "youtube":
-        if not settings.google_client_id or not settings.google_client_secret:
+        if not client_id or not client_secret:
             return (
                 False,
                 "",
-                "Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in backend environment variables to enable YouTube OAuth.",
+                "Add your Google Client ID & Secret in 'Platform OAuth App Keys' above (or in Render environment variables) to enable YouTube OAuth.",
             )
         params = urlencode(
             {
-                "client_id": settings.google_client_id,
+                "client_id": client_id,
                 "redirect_uri": redirect_uri,
                 "response_type": "code",
                 "scope": "https://www.googleapis.com/auth/youtube.readonly",
@@ -36,15 +60,15 @@ def build_oauth_url(platform: str, account_id: str) -> Tuple[bool, str, str]:
         return True, f"https://accounts.google.com/o/oauth2/v2/auth?{params}", ""
 
     if platform == "tiktok":
-        if not settings.tiktok_client_key or not settings.tiktok_client_secret:
+        if not client_id or not client_secret:
             return (
                 False,
                 "",
-                "Set TIKTOK_CLIENT_KEY and TIKTOK_CLIENT_SECRET in backend environment variables to enable TikTok OAuth.",
+                "Add your TikTok Client Key & Secret in 'Platform OAuth App Keys' above (or in Render environment variables) to enable TikTok OAuth.",
             )
         params = urlencode(
             {
-                "client_key": settings.tiktok_client_key,
+                "client_key": client_id,
                 "redirect_uri": redirect_uri,
                 "response_type": "code",
                 "scope": "user.info.basic,video.list,video.publish,video.upload",
@@ -54,11 +78,11 @@ def build_oauth_url(platform: str, account_id: str) -> Tuple[bool, str, str]:
         return True, f"https://www.tiktok.com/v2/auth/authorize/?{params}", ""
 
     if platform in ("instagram", "facebook"):
-        if not settings.meta_app_id or not settings.meta_app_secret:
+        if not client_id or not client_secret:
             return (
                 False,
                 "",
-                "Set META_APP_ID and META_APP_SECRET in backend environment variables to enable Meta OAuth.",
+                "Add your Meta App ID & Secret in 'Platform OAuth App Keys' above (or in Render environment variables) to enable Meta OAuth.",
             )
         scopes = (
             "instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement"
@@ -67,7 +91,7 @@ def build_oauth_url(platform: str, account_id: str) -> Tuple[bool, str, str]:
         )
         params = urlencode(
             {
-                "client_id": settings.meta_app_id,
+                "client_id": client_id,
                 "redirect_uri": redirect_uri,
                 "response_type": "code",
                 "scope": scopes,
@@ -79,10 +103,16 @@ def build_oauth_url(platform: str, account_id: str) -> Tuple[bool, str, str]:
     raise ValueError(f"Unsupported OAuth platform: {platform}")
 
 
-async def exchange_oauth_code(platform: str, code: str, account: SocialAccount) -> Dict[str, str]:
+async def exchange_oauth_code(
+    platform: str,
+    code: str,
+    account: SocialAccount,
+    db: Optional[Session] = None,
+) -> Dict[str, str]:
     """Exchange OAuth authorization code for tokens and persist encrypted credentials."""
     settings = get_settings()
     redirect_uri = f"{settings.backend_public_url.rstrip('/')}/api/accounts/oauth/{platform}/callback"
+    client_id, client_secret, _ = get_oauth_creds(db, platform)
 
     async with httpx.AsyncClient(timeout=25.0) as client:
         if platform == "youtube":
@@ -90,8 +120,8 @@ async def exchange_oauth_code(platform: str, code: str, account: SocialAccount) 
                 "https://oauth2.googleapis.com/token",
                 data={
                     "code": code,
-                    "client_id": settings.google_client_id,
-                    "client_secret": settings.google_client_secret,
+                    "client_id": client_id,
+                    "client_secret": client_secret,
                     "redirect_uri": redirect_uri,
                     "grant_type": "authorization_code",
                 },
@@ -111,8 +141,8 @@ async def exchange_oauth_code(platform: str, code: str, account: SocialAccount) 
             resp = await client.post(
                 "https://open.tiktokapis.com/v2/oauth/token/",
                 data={
-                    "client_key": settings.tiktok_client_key,
-                    "client_secret": settings.tiktok_client_secret,
+                    "client_key": client_id,
+                    "client_secret": client_secret,
                     "code": code,
                     "grant_type": "authorization_code",
                     "redirect_uri": redirect_uri,
@@ -135,8 +165,8 @@ async def exchange_oauth_code(platform: str, code: str, account: SocialAccount) 
             resp = await client.get(
                 f"https://graph.facebook.com/{settings.meta_graph_version}/oauth/access_token",
                 params={
-                    "client_id": settings.meta_app_id,
-                    "client_secret": settings.meta_app_secret,
+                    "client_id": client_id,
+                    "client_secret": client_secret,
                     "redirect_uri": redirect_uri,
                     "code": code,
                 },
@@ -146,13 +176,12 @@ async def exchange_oauth_code(platform: str, code: str, account: SocialAccount) 
             data = resp.json()
             short_token = data["access_token"]
 
-            # Exchange for 60-day long-lived token
             ll_resp = await client.get(
                 f"https://graph.facebook.com/{settings.meta_graph_version}/oauth/access_token",
                 params={
                     "grant_type": "fb_exchange_token",
-                    "client_id": settings.meta_app_id,
-                    "client_secret": settings.meta_app_secret,
+                    "client_id": client_id,
+                    "client_secret": client_secret,
                     "fb_exchange_token": short_token,
                 },
             )

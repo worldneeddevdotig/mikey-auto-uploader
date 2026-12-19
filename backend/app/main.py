@@ -22,6 +22,7 @@ from app.models import (
     AutomationSettings,
     Caption,
     ErrorLog,
+    OAuthAppConfig,
     PublishingDestination,
     SocialAccount,
     SourceChannel,
@@ -54,7 +55,7 @@ from app.schemas import (
 )
 from app.security import create_session_token, encrypt_token, verify_password, verify_session_token
 from app.seed import ensure_schema_and_seed
-from app.services.oauth_service import build_oauth_url, exchange_oauth_code
+from app.services.oauth_service import build_oauth_url, exchange_oauth_code, get_oauth_creds
 from app.services.pipeline import publish_video_to_destinations, run_automation_cycle
 from app.services.tiktok_service import refresh_tiktok_token
 from app.services.video_processor import probe_video
@@ -575,6 +576,50 @@ def update_video_caption(video_id: str, body: CaptionUpdate, db: Session = Depen
     return CaptionOut.model_validate(cap)
 
 
+@app.get("/api/oauth-configs", dependencies=[Depends(require_auth)])
+def list_oauth_configs(db: Session = Depends(get_db)):
+    """Return configured status for each OAuth platform without exposing secrets."""
+    result = []
+    for plat in ("youtube", "tiktok", "meta"):
+        cid, csec, akey = get_oauth_creds(db, plat)
+        result.append(
+            {
+                "platform": plat,
+                "client_id": cid,
+                "has_client_secret": bool(csec),
+                "has_api_key": bool(akey),
+                "configured": bool(cid and csec),
+            }
+        )
+    return result
+
+
+@app.put("/api/oauth-configs/{platform}", dependencies=[Depends(require_auth)])
+def save_oauth_config(platform: str, body: Dict[str, Any], db: Session = Depends(get_db)):
+    """Encrypt and save platform OAuth App credentials in Supabase."""
+    if platform not in ("youtube", "tiktok", "meta"):
+        raise HTTPException(status_code=400, detail="Unsupported platform")
+    cfg = db.get(OAuthAppConfig, platform)
+    if not cfg:
+        cfg = OAuthAppConfig(platform=platform)
+        db.add(cfg)
+    if "client_id" in body and body["client_id"] is not None:
+        cfg.client_id = str(body["client_id"]).strip()
+    if body.get("client_secret"):
+        cfg.client_secret_encrypted = encrypt_token(str(body["client_secret"]).strip())
+    if body.get("api_key"):
+        cfg.api_key_encrypted = encrypt_token(str(body["api_key"]).strip())
+    db.commit()
+    cid, csec, akey = get_oauth_creds(db, platform)
+    return {
+        "platform": platform,
+        "client_id": cid,
+        "has_client_secret": bool(csec),
+        "has_api_key": bool(akey),
+        "configured": bool(cid and csec),
+    }
+
+
 @app.get("/api/accounts", response_model=List[SocialAccountOut], dependencies=[Depends(require_auth)])
 def list_accounts(db: Session = Depends(get_db)):
     accounts = db.query(SocialAccount).order_by(SocialAccount.platform, SocialAccount.account_name).all()
@@ -586,7 +631,7 @@ def get_account_oauth_url(account_id: str, db: Session = Depends(get_db)):
     account = db.get(SocialAccount, account_id)
     if not account:
         raise HTTPException(status_code=404, detail="Account not found")
-    configured, url, msg = build_oauth_url(account.platform, account.id)
+    configured, url, msg = build_oauth_url(account.platform, account.id, db=db)
     return {"configured": configured, "auth_url": url, "message": msg, "platform": account.platform}
 
 
@@ -596,7 +641,7 @@ async def oauth_callback(platform: str, code: str, state: str, db: Session = Dep
     if not account:
         raise HTTPException(status_code=404, detail="Account not found for OAuth state")
     try:
-        await exchange_oauth_code(platform, code, account)
+        await exchange_oauth_code(platform, code, account, db=db)
         db.commit()
     except Exception as exc:
         account.connection_status = "error"

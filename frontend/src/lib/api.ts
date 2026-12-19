@@ -249,6 +249,30 @@ export const api = {
     }),
 
   getAccounts: () => request<SocialAccount[]>("/api/accounts"),
+  getOAuthConfigs: () =>
+    request<
+      Array<{
+        platform: "youtube" | "tiktok" | "meta";
+        client_id: string;
+        has_client_secret: boolean;
+        has_api_key: boolean;
+        configured: boolean;
+      }>
+    >("/api/oauth-configs"),
+  saveOAuthConfig: (
+    platform: "youtube" | "tiktok" | "meta",
+    payload: { client_id: string; client_secret?: string; api_key?: string }
+  ) =>
+    request<{
+      platform: string;
+      client_id: string;
+      has_client_secret: boolean;
+      has_api_key: boolean;
+      configured: boolean;
+    }>(`/api/oauth-configs/${platform}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
   getOAuthUrl: (id: string) =>
     request<{ configured: boolean; auth_url: string; message: string; platform: string }>(`/api/accounts/${id}/oauth-url`),
   connectManual: (id: string, payload: { external_account_id: string; account_handle?: string; access_token?: string }) =>

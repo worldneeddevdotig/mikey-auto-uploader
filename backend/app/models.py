@@ -230,3 +230,13 @@ class WorkerState(Base):
     last_heartbeat_at = Column(DateTime(timezone=True))
     last_summary = Column(JSONType, nullable=False, default=dict)
     updated_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class OAuthAppConfig(Base):
+    __tablename__ = "oauth_app_configs"
+
+    platform = Column(String(32), primary_key=True)
+    client_id = Column(String(512), nullable=False, default="")
+    client_secret_encrypted = Column(Text)
+    api_key_encrypted = Column(Text)
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)

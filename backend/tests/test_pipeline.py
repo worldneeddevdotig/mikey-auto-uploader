@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from app.db import Base
+from app.db import Base, get_db
 from app.main import app
 from app.models import (
     AutomationSettings,
@@ -189,73 +189,77 @@ async def test_duplicate_upload_protection(db_session, tmp_path):
         assert mock_fb.await_count == 1
 
 
-def test_api_endpoints_smoke():
-    with TestClient(app) as client:
-        r_health = client.get("/api/health")
-        assert r_health.status_code == 200
-        assert r_health.json()["status"] == "ok"
-        assert r_health.headers.get("x-content-type-options") == "nosniff"
-        assert r_health.headers.get("x-frame-options") == "DENY"
-        assert r_health.headers.get("cache-control") == "no-store"
+def test_api_endpoints_smoke(db_session):
+    app.dependency_overrides[get_db] = lambda: db_session
+    try:
+        with TestClient(app) as client:
+            r_health = client.get("/api/health")
+            assert r_health.status_code == 200
+            assert r_health.json()["status"] == "ok"
+            assert r_health.headers.get("x-content-type-options") == "nosniff"
+            assert r_health.headers.get("x-frame-options") == "DENY"
+            assert r_health.headers.get("cache-control") == "no-store"
 
-        # Protected endpoints MUST reject unauthenticated requests
-        assert client.get("/api/dashboard/stats").status_code == 401
-        assert client.get("/api/accounts").status_code == 401
-        assert client.get("/api/settings").status_code == 401
+            # Protected endpoints MUST reject unauthenticated requests
+            assert client.get("/api/dashboard/stats").status_code == 401
+            assert client.get("/api/accounts").status_code == 401
+            assert client.get("/api/settings").status_code == 401
 
-        # Auth login + /me + invalid login
-        r_bad = client.post("/api/auth/login", json={"email": "mikey@mikeyautouploader.local", "password": "wrong"})
-        assert r_bad.status_code == 401
+            # Auth login + /me + invalid login
+            r_bad = client.post("/api/auth/login", json={"email": "mikey@mikeyautouploader.local", "password": "wrong"})
+            assert r_bad.status_code == 401
 
-        r_login = client.post("/api/auth/login", json={"email": "mikey@mikeyautouploader.local", "password": "mikeyadmin"})
-        assert r_login.status_code == 200
-        token = r_login.json()["access_token"]
-        auth_headers = {"Authorization": f"Bearer {token}"}
+            r_login = client.post("/api/auth/login", json={"email": "mikey@mikeyautouploader.local", "password": "mikeyadmin"})
+            assert r_login.status_code == 200
+            token = r_login.json()["access_token"]
+            auth_headers = {"Authorization": f"Bearer {token}"}
 
-        r_me = client.get("/api/auth/me", headers=auth_headers)
-        assert r_me.status_code == 200
-        assert r_me.json()["email"] == "mikey@mikeyautouploader.local"
+            r_me = client.get("/api/auth/me", headers=auth_headers)
+            assert r_me.status_code == 200
+            assert r_me.json()["email"] == "mikey@mikeyautouploader.local"
 
-        r_stats = client.get("/api/dashboard/stats", headers=auth_headers)
-        assert r_stats.status_code == 200
-        data = r_stats.json()
-        assert "total_detected" in data
-        assert "worker" in data
+            r_stats = client.get("/api/dashboard/stats", headers=auth_headers)
+            assert r_stats.status_code == 200
+            data = r_stats.json()
+            assert "total_detected" in data
+            assert "worker" in data
 
-        r_accounts = client.get("/api/accounts", headers=auth_headers)
-        assert r_accounts.status_code == 200
-        assert len(r_accounts.json()) >= 7
+            r_accounts = client.get("/api/accounts", headers=auth_headers)
+            assert r_accounts.status_code == 200
+            assert len(r_accounts.json()) >= 7
 
-        r_settings = client.get("/api/settings", headers=auth_headers)
-        assert r_settings.status_code == 200
-        assert r_settings.json()["check_interval_minutes"] == 5
+            r_settings = client.get("/api/settings", headers=auth_headers)
+            assert r_settings.status_code == 200
+            assert r_settings.json()["check_interval_minutes"] == 5
 
-        # WebAuthn fingerprint registration + login flow
-        import base64, json as _json
-        r_reg_opts = client.post("/api/auth/webauthn/register/options", headers=auth_headers)
-        assert r_reg_opts.status_code == 200
-        reg_challenge = r_reg_opts.json()["challenge"]
-        reg_cdj = base64.urlsafe_b64encode(
-            _json.dumps({"type": "webauthn.create", "challenge": reg_challenge}).encode()
-        ).decode().rstrip("=")
-        r_reg_ver = client.post(
-            "/api/auth/webauthn/register/verify",
-            headers=auth_headers,
-            json={"id": "cred_fp_1", "clientDataJSON": reg_cdj, "attestationObject": "att_obj_1"},
-        )
-        assert r_reg_ver.status_code == 200
+            # WebAuthn fingerprint registration + login flow
+            import base64, json as _json
+            r_reg_opts = client.post("/api/auth/webauthn/register/options", headers=auth_headers)
+            assert r_reg_opts.status_code == 200
+            reg_challenge = r_reg_opts.json()["challenge"]
+            reg_cdj = base64.urlsafe_b64encode(
+                _json.dumps({"type": "webauthn.create", "challenge": reg_challenge}).encode()
+            ).decode().rstrip("=")
+            r_reg_ver = client.post(
+                "/api/auth/webauthn/register/verify",
+                headers=auth_headers,
+                json={"id": "cred_fp_1", "clientDataJSON": reg_cdj, "attestationObject": "att_obj_1"},
+            )
+            assert r_reg_ver.status_code == 200
 
-        r_log_opts = client.post("/api/auth/webauthn/login/options", json={})
-        assert r_log_opts.status_code == 200
-        log_challenge = r_log_opts.json()["challenge"]
-        log_cdj = base64.urlsafe_b64encode(
-            _json.dumps({"type": "webauthn.get", "challenge": log_challenge}).encode()
-        ).decode().rstrip("=")
-        auth_data_bytes = b"\x00" * 32 + b"\x05" + b"\x00" * 4  # UP + UV flags set
-        auth_data_b64 = base64.urlsafe_b64encode(auth_data_bytes).decode().rstrip("=")
-        r_log_ver = client.post(
-            "/api/auth/webauthn/login/verify",
-            json={"id": "cred_fp_1", "clientDataJSON": log_cdj, "authenticatorData": auth_data_b64, "signature": "sig_1"},
-        )
-        assert r_log_ver.status_code == 200
-        assert "access_token" in r_log_ver.json()
+            r_log_opts = client.post("/api/auth/webauthn/login/options", json={})
+            assert r_log_opts.status_code == 200
+            log_challenge = r_log_opts.json()["challenge"]
+            log_cdj = base64.urlsafe_b64encode(
+                _json.dumps({"type": "webauthn.get", "challenge": log_challenge}).encode()
+            ).decode().rstrip("=")
+            auth_data_bytes = b"\x00" * 32 + b"\x05" + b"\x00" * 4  # UP + UV flags set
+            auth_data_b64 = base64.urlsafe_b64encode(auth_data_bytes).decode().rstrip("=")
+            r_log_ver = client.post(
+                "/api/auth/webauthn/login/verify",
+                json={"id": "cred_fp_1", "clientDataJSON": log_cdj, "authenticatorData": auth_data_b64, "signature": "sig_1"},
+            )
+            assert r_log_ver.status_code == 200
+            assert "access_token" in r_log_ver.json()
+    finally:
+        app.dependency_overrides.clear()
