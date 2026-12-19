@@ -1,13 +1,29 @@
 import { api, AuthUser, setStoredToken } from "@/lib/api";
 
+const B64_LOOKUP = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
 function b64urlToBuffer(b64url: string): ArrayBuffer {
-  const padded = b64url.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (b64url.length % 4)) % 4);
-  const bin = atob(padded);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) {
-    bytes[i] = bin.charCodeAt(i);
+  const cleaned = (b64url || "")
+    .trim()
+    .replace(/\s+/g, "")
+    .replace(/-/g, "+")
+    .replace(/_/g, "/")
+    .replace(/=+$/, "");
+
+  const bytes: number[] = [];
+  let buffer = 0;
+  let bits = 0;
+  for (let i = 0; i < cleaned.length; i++) {
+    const val = B64_LOOKUP.indexOf(cleaned[i]);
+    if (val === -1) continue;
+    buffer = (buffer << 6) | val;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      bytes.push((buffer >> bits) & 0xff);
+    }
   }
-  return bytes.buffer;
+  return new Uint8Array(bytes).buffer;
 }
 
 function bufferToB64url(buf: ArrayBuffer): string {
@@ -41,7 +57,10 @@ export async function registerFingerprint(): Promise<void> {
         displayName: opts.user.displayName,
       },
       pubKeyCredParams: opts.pubKeyCredParams as PublicKeyCredentialParameters[],
-      authenticatorSelection: opts.authenticatorSelection as AuthenticatorSelectionCriteria,
+      authenticatorSelection: {
+        ...(opts.authenticatorSelection as AuthenticatorSelectionCriteria),
+        residentKey: "preferred",
+      },
       timeout: opts.timeout,
     },
   })) as PublicKeyCredential | null;
